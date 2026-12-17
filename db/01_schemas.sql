@@ -1,0 +1,5 @@
+CREATE SCHEMA betsy;
+GO
+
+CREATE SCHEMA testkey;
+GO

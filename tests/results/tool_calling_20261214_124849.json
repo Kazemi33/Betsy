@@ -1,0 +1,28 @@
+[
+  {
+    "model": "DeepSeek-V4-Flash",
+    "answered_by": "DeepSeek-V4-Flash",
+    "passed": true,
+    "tool_calls": [
+      {
+        "name": "list_low_stock_parts",
+        "arguments": "{}"
+      }
+    ],
+    "text": "",
+    "tokens": 337
+  },
+  {
+    "model": "openai/gpt-oss-120b",
+    "answered_by": "openai/gpt-oss-120b",
+    "passed": true,
+    "tool_calls": [
+      {
+        "name": "list_low_stock_parts",
+        "arguments": "{\"max_results\": 20}"
+      }
+    ],
+    "text": null,
+    "tokens": 217
+  }
+]
