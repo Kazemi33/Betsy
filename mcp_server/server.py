@@ -66,5 +66,17 @@ def create_draft_order(product_id: int, vendor_id: int, quantity: int, reason: s
     return result
 
 
+@mcp.tool()
+def check_invoices() -> dict:
+    """Check all supplier invoices against the purchase orders with fixed rules IC1-IC4. Read only.
+    Returns how many were checked and the flagged invoices, each with the rule, the invoice value
+    and the purchase order value side by side.
+    A flag means "check needed", not "wrong": never say an invoice is fraud, a human decides about payment.
+    Only report what is in the result, do not flag invoices yourself."""
+    result = tools.check_invoices()
+    log_call("check_invoices", {}, result)
+    return result
+
+
 if __name__ == "__main__":
     mcp.run()

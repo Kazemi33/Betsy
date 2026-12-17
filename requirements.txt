@@ -1,3 +1,6 @@
 mcp
 pyodbc
 python-dotenv
+agent-framework-core
+agent-framework-openai
+tenacity

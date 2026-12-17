@@ -223,6 +223,96 @@ def create_draft_order(product_id, vendor_id, quantity, reason):
     }
 
 
+# Tool 4: check the supplier invoices against the purchase orders with fixed rules (decision log #5)
+#   IC1 the PO exists and the vendor on the invoice is the vendor on the PO
+#   IC2 the invoice amount is not higher than the PO total (TotalDue)
+#   IC3 all invoices on one PO together are not higher than the PO total
+#   IC4 the same vendor + InvoiceNumber only once
+# A flag only advises ("check needed"), a human decides about payment.
+# Betsy's reader user cannot read testkey, so this tool cannot look at the answer key.
+def check_invoices():
+    sql = """
+        SELECT i.InvoiceID, i.VendorID, i.InvoiceNumber, i.PurchaseOrderID, i.InvoiceDate, i.Amount,
+               h.VendorID AS POVendorID, h.TotalDue
+        FROM betsy.SupplierInvoice i
+        LEFT JOIN Purchasing.PurchaseOrderHeader h ON h.PurchaseOrderID = i.PurchaseOrderID
+        ORDER BY i.InvoiceDate, i.InvoiceID
+    """
+    with connect("reader") as conn:
+        rows = conn.execute(sql).fetchall()
+
+    # amounts come back as Decimal, so 222.1492 stays exactly 222.1492 (no float rounding)
+    paid_per_po = {}      # PO -> total of the invoices so far (for IC3)
+    seen_numbers = set()  # (vendor, invoice number) already seen (for IC4)
+    flagged = []
+
+    # oldest invoice first, so the first one is normal and only a LATER copy is a duplicate
+    for row in rows:
+        reasons = []
+
+        # IC1: PO exists and same vendor
+        if row.TotalDue is None or row.VendorID != row.POVendorID:
+            reasons.append({
+                "rule": "IC1",
+                "text": "Check needed: PO not found or other vendor",
+                "invoice": f"PO {row.PurchaseOrderID}, vendor {row.VendorID}",
+                "purchase_order": "not found" if row.TotalDue is None else f"vendor {row.POVendorID}",
+            })
+        else:
+            # IC2: this invoice alone is above the PO total
+            if row.Amount > row.TotalDue:
+                reasons.append({
+                    "rule": "IC2",
+                    "text": "Check needed: amount above PO total",
+                    "invoice": f"amount {row.Amount:.2f}",
+                    "purchase_order": f"TotalDue {row.TotalDue:.2f}",
+                })
+
+            # IC3: together with the earlier invoices on this PO it is above the PO total
+            before = paid_per_po.get(row.PurchaseOrderID, 0)
+            together = before + row.Amount
+            paid_per_po[row.PurchaseOrderID] = together
+            if together > row.TotalDue:
+                reasons.append({
+                    "rule": "IC3",
+                    "text": "Check needed: invoices together are above PO total",
+                    "invoice": f"{before:.2f} already invoiced + {row.Amount:.2f} = {together:.2f}",
+                    "purchase_order": f"TotalDue {row.TotalDue:.2f}",
+                })
+
+        # IC4: same vendor and same invoice number seen before
+        key = (row.VendorID, row.InvoiceNumber)
+        if key in seen_numbers:
+            reasons.append({
+                "rule": "IC4",
+                "text": "Check needed: possible duplicate",
+                "invoice": f"vendor {row.VendorID}, number {row.InvoiceNumber}",
+                "purchase_order": "this vendor already sent an invoice with this number",
+            })
+        seen_numbers.add(key)
+
+        if reasons:
+            flagged.append({
+                "invoice_id": row.InvoiceID,
+                "invoice_number": row.InvoiceNumber,
+                "vendor_id": row.VendorID,
+                "purchase_order_id": row.PurchaseOrderID,
+                "invoice_date": str(row.InvoiceDate),
+                "amount": f"{row.Amount:.2f}",
+                "reasons": reasons,
+                "source": "betsy.SupplierInvoice + Purchasing.PurchaseOrderHeader",
+            })
+
+    return {
+        "checked": len(rows),
+        "flagged_count": len(flagged),
+        "flagged": flagged,
+        "rules": "IC1 PO exists and same vendor, IC2 amount not above PO total, "
+                 "IC3 all invoices on a PO together not above PO total, IC4 same vendor + number only once",
+        "note": "A flag means 'check needed', not 'wrong'. A human decides about payment.",
+    }
+
+
 # quick test: python mcp_server/tools.py
 if __name__ == "__main__":
     for part in list_low_stock_parts():
@@ -234,3 +324,10 @@ if __name__ == "__main__":
         print(f"Product {product_id}, needed in {days} days -> first choice: {result['first_choice']}")
         for v in result["vendors"]:
             print(f"   {v['rank']}. {v['name']}  {v['lead_time_days']} days  {v['reject_rate_pct']}%  {v['price']}")
+
+    print()
+    result = check_invoices()
+    print(f"Invoices checked: {result['checked']}, flagged: {result['flagged_count']}")
+    for invoice in result["flagged"]:
+        rules = ", ".join(r["rule"] for r in invoice["reasons"])
+        print(f"   invoice {invoice['invoice_id']} ({invoice['invoice_number']}, PO {invoice['purchase_order_id']}): {rules}")
